@@ -16,6 +16,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'jh-hermes-'));
   process.env.JOB_TRACKER_HOME = home;
   delete process.env.JOB_TRACKER_DB;
+  delete process.env.CLAUDE_CODE_REMOTE; // the hook's wording depends on it
 });
 
 test('Hermes tool names map onto the mcp__server__tool shape the gates classify', () => {
@@ -48,6 +49,7 @@ test('Hermes browser actions and @refs are understood', () => {
 // --- Steps log ---
 
 import { appendStep, unwrapSkillInvocation, userText } from '../plugin/hooks/lib/hosts/hermes.ts';
+import { loadSession } from '../plugin/hooks/lib/session.ts';
 import { stepsPath } from '../plugin/hooks/lib/steps.ts';
 import { currentUrl, readTranscript, toolSteps } from '../plugin/hooks/lib/transcript.ts';
 
@@ -119,6 +121,55 @@ test('hermes.ts: a submit click needs the user approval typed as /job-tracker:ap
   assert.match(approved.context, new RegExp(`\\$ARGUMENTS = "${role.id}"`));
   assert.equal(hermes('pre_tool_call', click), null);
   assert.match(hermes('pre_tool_call', click).message, /needs the user's approval/, 'approval is consumed by one submit attempt');
+});
+
+test('hermes.ts: a button that only opens the form passes and keeps the approval; on a form it is a submit', () => {
+  const role = verifiedRole();
+  const sid = 'h7';
+  const url = 'https://jobs.ashbyhq.com/beta/1';
+  hermes('pre_tool_call', { session_id: sid, tool_name: `${TRACKER}open_items`, args: {} });
+  hermes('post_tool_call', { session_id: sid, tool_call_id: 'n1', tool_name: 'browser_navigate', args: { url }, result: JSON.stringify({ success: true, url }) });
+  hermes('post_tool_call', { session_id: sid, tool_call_id: 'n2', tool_name: 'browser_snapshot', args: {}, result: JSON.stringify({ success: true, snapshot: '- heading "Founding Engineer" [ref=e1]\n- button "Apply for this job" [ref=e3]' }) });
+  assert.match(hermes('pre_llm_call', { session_id: sid, user_message: `/job-tracker:approve ${role.id}` }).context, /gate_check passed/);
+  assert.equal(hermes('pre_tool_call', { session_id: sid, tool_name: 'browser_click', args: { ref: '@e3' } }), null);
+  assert.equal(loadSession(sid).approvals.length, 1, 'opening the form does not use up the approval');
+  hermes('post_tool_call', { session_id: sid, tool_call_id: 'n3', tool_name: 'browser_snapshot', args: {}, result: JSON.stringify({ success: true, snapshot: '- textbox "Email" [ref=e4]\n- button "Apply" [ref=e9]' }) });
+  assert.equal(hermes('pre_tool_call', { session_id: sid, tool_name: 'browser_click', args: { ref: '@e9' } }), null, 'approved: the submit goes through');
+  assert.equal(loadSession(sid).approvals.length, 0, 'and uses the approval');
+});
+
+test('hermes.ts: with no tracker database, a fresh submit_check answer from the tracker stands in for it', () => {
+  const t = new Tracker(openDb(':memory:'));
+  const role = t.upsertRole({ company: 'Beta', title: 'Founding Engineer', url: 'https://jobs.ashbyhq.com/beta/1', source: 'ashby' }).role;
+  t.transition({ role_id: role.id, to: 'verified', reason: 'checked', evidence: 'https://jobs.ashbyhq.com/beta/1 "Remote (EU)"', location_line: 'Remote (EU)', location_type: 'remote' });
+  const url = String(role.url);
+  const sid = 'h8';
+  hermes('pre_tool_call', { session_id: sid, tool_name: `${TRACKER}open_items`, args: {} });
+  hermes('post_tool_call', { session_id: sid, tool_call_id: 'n1', tool_name: 'browser_navigate', args: { url }, result: JSON.stringify({ success: true, url }) });
+  hermes('post_tool_call', { session_id: sid, tool_call_id: 'n2', tool_name: 'browser_snapshot', args: {}, result: JSON.stringify({ success: true, snapshot: '- textbox "Email" [ref=e4]\n- button "Submit application" [ref=e7]' }) });
+  const click = { session_id: sid, tool_name: 'browser_click', args: { ref: '@e7' } };
+  assert.match(hermes('pre_llm_call', { session_id: sid, user_message: `/job-tracker:approve ${role.id}` }).context, /not checked yet.*submit_check/);
+  assert.match(hermes('pre_tool_call', click).message, /No tracker database.*submit_check/);
+  hermes('post_tool_call', { session_id: sid, tool_call_id: 'c1', tool_name: `${TRACKER}submit_check`, args: { role_id: role.id, page_url: url }, result: JSON.stringify(t.submitCheck({ role_id: role.id, page_url: url }), null, 2) });
+  assert.equal(hermes('pre_tool_call', click), null);
+});
+
+test('hermes.ts: with no tracker database, auto-apply works from a fresh submit_check that allows it', () => {
+  const t = new Tracker(openDb(':memory:'));
+  const role = t.upsertRole({ company: 'Beta', title: 'Founding Engineer', url: 'https://jobs.ashbyhq.com/beta/1', source: 'ashby' }).role;
+  t.transition({ role_id: role.id, to: 'verified', reason: 'checked', evidence: 'https://jobs.ashbyhq.com/beta/1 "Remote (EU)"', location_line: 'Remote (EU)', location_type: 'remote' });
+  t.transition({ role_id: role.id, to: 'scored', reason: 'fits', score: 8 });
+  t.transition({ role_id: role.id, to: 'queued', reason: 'ready' });
+  t.saveConfig({ section: 'autonomy', data: { auto_apply: true } });
+  const url = String(role.url);
+  const sid = 'h9';
+  hermes('pre_tool_call', { session_id: sid, tool_name: `${TRACKER}open_items`, args: {} });
+  hermes('post_tool_call', { session_id: sid, tool_call_id: 'n1', tool_name: 'browser_navigate', args: { url }, result: JSON.stringify({ success: true, url }) });
+  hermes('post_tool_call', { session_id: sid, tool_call_id: 'n2', tool_name: 'browser_snapshot', args: {}, result: JSON.stringify({ success: true, snapshot: '- textbox "Email" [ref=e4]\n- button "Submit application" [ref=e7]' }) });
+  const click = { session_id: sid, tool_name: 'browser_click', args: { ref: '@e7' } };
+  assert.match(hermes('pre_tool_call', click).message, /needs the user's approval/);
+  hermes('post_tool_call', { session_id: sid, tool_call_id: 'c1', tool_name: `${TRACKER}submit_check`, args: { role_id: role.id, page_url: url }, result: JSON.stringify(t.submitCheck({ role_id: role.id, page_url: url }), null, 2) });
+  assert.equal(hermes('pre_tool_call', click), null);
 });
 
 // Applied to, rejected, then dragged back to the queue on the board. The hook reads it from a file it cannot write.

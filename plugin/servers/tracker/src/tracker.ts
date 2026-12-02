@@ -21,6 +21,7 @@ import type { PostingIdentity, PostingKey } from './posting.ts';
 import { parsePostingUrl, urlIdentity } from './posting.ts';
 import type { RuleListItem, RuleType } from './rules.ts';
 import { assertFreshDetailRevision, assertFreshRevision, decodeDetailCursor, decodeRuleCursor, detailChunk, detailRevisionMismatch, encodeRuleCursor, normalizeDetailLimit, normalizeRuleLimit, normalizeRuleTypes, packRulePage, RULE_TYPES, resolveRuleFilters } from './rules.ts';
+import { targetMatchesRole } from './target.ts';
 import { dayBounds, explicitUtcIso, isValidTimeZone, toUtcIso, zoneError } from './time.ts';
 import type { ArgsFor } from './tools.ts';
 import { isRecord, oneOf, parseJson } from './util.ts';
@@ -1069,6 +1070,37 @@ export class Tracker {
       ...(previous ? { matched_role_id: previous.role_id } : {}),
       problems,
     };
+  }
+
+  // For hooks that cannot open this database (a cloud session reaches the tracker through a bridge): they read this
+  // answer from the transcript, so it carries the role's URL for the hook to bind to the page it sees.
+  // auto_apply says whether this page may be submitted without the user's typed approval, by autoApplyCheck's rules.
+  submitCheck({ role_id, page_url }: ArgsFor<'submit_check'>): GateResult & { page_url: string; auto_apply: boolean; auto_apply_problems: string[]; checked_at: string } {
+    const gate = this.gateCheck({ role_id });
+    const problems = [...gate.problems];
+    if (gate.role_id !== undefined && !gate.url) problems.push('The role has no application URL to check the page against.');
+    else if (gate.url && !targetMatchesRole(gate.url, page_url)) problems.push(`page_url ${page_url} is not this role's application page (${gate.url}).`);
+    const auto = this.autoApplyCheck(page_url);
+    const auto_apply_problems = [...auto.problems];
+    if (auto.ok && auto.role_id !== gate.role_id) auto_apply_problems.push(`The page belongs to role ${auto.role_id}, not role ${role_id}.`);
+    const ok = problems.length === 0;
+    return { ...gate, ok, problems, page_url, auto_apply: ok && auto_apply_problems.length === 0, auto_apply_problems, checked_at: now() };
+  }
+
+  // Automatic submission on a page: the saved preference is on, the page is exactly one tracked role's, and that role
+  // passes gate_check, is scored and queued, and has no open question. The submit hook asks this on every attempt, so
+  // turning the preference off takes effect in a running session.
+  autoApplyCheck(pageUrl: string): GateResult {
+    if (this.section('autonomy').auto_apply !== true) return { ok: false, problems: ['Auto-apply is not enabled.'] };
+    const roles = this.q<Pick<RoleRow, 'id' | 'url' | 'status' | 'score'>>('SELECT id, url, status, score FROM roles WHERE url IS NOT NULL')
+      .filter((role) => role.url && targetMatchesRole(role.url, pageUrl));
+    if (roles.length !== 1) return { ok: false, problems: ['The current page must identify exactly one tracked role.'] };
+    const role = roles[0]!; // The unique match is required above.
+    const gate = this.gateCheck({ role_id: role.id });
+    if (role.status !== 'queued' || role.score === null) gate.problems.push('Auto-apply needs a scored, queued role.');
+    const queued = this.one<{ question: string | null }>("SELECT question FROM events WHERE role_id = ? AND status = 'queued' ORDER BY ts DESC, id DESC LIMIT 1", role.id);
+    if (!queued || queued.question) gate.problems.push('Resolve the queued question before automatic submission.');
+    return { ...gate, ok: gate.problems.length === 0 };
   }
 
   checkPay(a: ArgsFor<'check_pay'>) {

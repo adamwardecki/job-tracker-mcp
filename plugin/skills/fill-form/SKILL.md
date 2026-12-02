@@ -23,7 +23,7 @@ No single recipe works on every form. The only reliable step is **reading values
 ## Procedure
 
 ### 1. Open and survey
-1. Open the apply URL in a new tab. Decline the cookie banner (reject or "necessary only").
+1. Open the apply URL in a new tab. Decline the cookie banner (reject or "necessary only"). If the page shows the posting with an Apply button that opens the form (BambooHR, Lever, Ashby's overview tab), read the whole page with `read_page` and click that button by ref before typing, filling or running a script on the page. Why: the submit hook lets an "Apply" click through as navigation only when a fresh whole-page read shows no form fields and nothing was written to the page since it loaded; otherwise it gates the click as a submit, which can use up the user's approval. On Greenhouse the form is already on the job page: scroll to it rather than clicking Apply.
 2. Read the form header and posting for an AI-use policy.
 3. Dump every field with label, type, required flag and limit. Example in-page snippet:
    ```js
@@ -59,10 +59,10 @@ For each field, in page order:
 1. Re-read every field. Re-check email, phone, salary (currency and period), links.
 2. Screenshot each section with dropdowns closed.
 3. Save the read-back answers as a `form_answers` artifact. If anything still needs the user (personal data, consent, AI policy, an unanswerable question, or an incomplete required field), queue the role with that question and stop. Never clear an unresolved question merely to enable auto-apply.
-4. Call `get_profile`. If `autonomy.auto_apply === true`, ensure the verified, scored role is queued with no question, call `gate_check`, and continue only if it passes. Record the automatic-choice reason and `run_id` as described in `/job-tracker:apply`. Otherwise show the role id, company, title, location line, and each field/value. Say: "To submit, type `/job-tracker:approve 42`. I will not submit without it.", with this role's real id in place of 42. Stop.
+4. Call `get_profile`. If `autonomy.auto_apply === true`, ensure the verified, scored role is queued with no question, call `submit_check` with the role id and the form page's URL, and continue only if it passes with `auto_apply: true` (otherwise tell the user its `problems` and `auto_apply_problems`, then ask for approval as below). Record the automatic-choice reason and `run_id` as described in `/job-tracker:apply`. Otherwise call `submit_check` with the role id and the form page's URL, and stop and tell the user its problems if it fails. Then show the role id, company, title, location line, and each field/value. Say: "To submit, type `/job-tracker:approve 42`. I will not submit without it.", with this role's real id in place of 42. Stop. Why: where the hooks cannot open the tracker database (a cloud session), they check the role at approval only through a recent `submit_check` answer.
 
 ### 6. Submit (automatic preference or one-use approval)
-1. Re-read the form once more (re-renders clear fields). Fresh `find` for the submit button.
+1. Re-read the form once more (re-renders clear fields). Call `submit_check` with the role id and the form page's URL; on any problem, stop and tell the user. Then a fresh `find` for the submit button. Why: where the hooks cannot open the tracker database (a cloud session), they allow the click only with a passing `submit_check` among the last few tool calls.
 2. Click it once. If validation errors appear, fix the named fields (fresh `find`, fresh screenshot), then repeat the final check and read the saved preference again. Review-first approval is consumed by one attempt and needs a new user approval. If confirmation is ambiguous, stop and investigate rather than risk a duplicate submission. Why: an attempted submit is not proof that an application failed.
 3. **Capture the confirmation**: the page text after submit (thank-you message, application id) or the confirmation email. No confirmation text means not applied.
 4. `transition` the role to `applied` with `evidence` = the confirmation text verbatim, and `add_artifact` with `kind: "confirmation"`, `ref` = the page URL, `content` = the text.

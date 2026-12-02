@@ -104,6 +104,7 @@ export const SCHEMAS = {
     equity: str('Equity, if any'),
   }, ['currency']),
   gate_check: obj({ role_id: int('Role id') }, ['role_id']),
+  submit_check: obj({ role_id: int('Role id'), page_url: str('URL of the application page open in the browser now') }, ['role_id', 'page_url']),
   add_artifact: obj({
     role_id: int('Role id (omit for drafts not tied to a role)'),
     kind: str('cover_note | cover_letter_pdf | gmail_draft | form_answers | confirmation | note'),
@@ -214,6 +215,7 @@ export const TOOLS: Tool[] = [
   defineTool('record', 'Append a validated external outcome or note (omit status); unkeyed events bypass the state machine. For a message or board record pass source, source_account, source_id and occurred_at: identical replay returns the original event_id (duplicate: true); changed payload under one id is an error. Status moves only after substantive group history and when the machine allows it, except clear evidence can establish applied or closed on a found card with no local status decisions. Initial discovery markers do not decide order. Returns status_applied and any conflict; replay never reprojects stranded history.', (t, a) => t.record(a)),
   defineTool('check_pay', 'Deterministic pay-floor check. Drops only if the band maximum is below the floor; straddling bands are kept and flagged. Pass fx_rate when the currency differs from the floor (look it up, never guess).', (t, a) => t.checkPay(a)),
   defineTool('gate_check', 'Pre-submit check: role verified, not no_cold_apply, no live application at the company, and this posting never applied to before. Any applied, interviewing, offer, rejected or withdrawn event on a row for the posting blocks it, even back in the queue (previous_application, matched_role_id). A posting held by several unlinked roles is blocked until resolved. Call before preparing an application; hooks check again at submit.', (t, a) => t.gateCheck(a)),
+  defineTool('submit_check', 'gate_check for a role plus a check that page_url is its application page, and auto_apply: whether the saved preference and the role allow submitting this page without the user\'s approval (auto_apply_problems says why not). Call it with the filled form open, just before asking the user to /job-tracker:approve and again just before the submit click. When the hooks cannot open the tracker database (a cloud session), they accept only a passing answer from this tool in the last few tool calls.', (t, a) => t.submitCheck(a)),
   defineTool('add_artifact', 'Save a cover note, PDF, Gmail draft id, form answers, confirmation or note. Prose is linted. gmail_draft stays unverified until verify_artifact.', (t, a) => t.addArtifact(a)),
   defineTool('list_artifacts', 'Artifacts for a run, a local day or a role, with lint results and read-back state. The auditor uses this.', (t, a) => t.listArtifacts(a)),
   defineTool('verify_artifact', 'Mark an artifact verified after reading it back. For gmail_draft, readback must be the get_draft/list_drafts output containing the draft id.', (t, a) => t.verifyArtifact(a)),
