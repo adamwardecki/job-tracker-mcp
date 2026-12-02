@@ -90,7 +90,7 @@ The directory is owner-only (`0700`), database is `0600`. Nothing is sent to the
 | Gate | Rule |
 |---|---|
 | Send | Email/LinkedIn sends blocked in every session. |
-| Submit | Needs saved `autonomy.auto_apply: true` or `/job-tracker:approve`, and a passing `gate_check`. Automatic submission also needs one matching scored, queued role with no open question. |
+| Submit | Needs saved `autonomy.auto_apply: true` or `/job-tracker:approve`, and a passing `gate_check`. Automatic submission also needs one matching scored, queued role with no open question. In a cloud session, where the hooks cannot open the tracker database, a passing `submit_check` from the last few tool calls stands in for `gate_check`, and for the auto-apply check when it reports `auto_apply: true` for the current page. A button that only opens the form ("Apply for this job" on a page with no fields filled) is not a submit. |
 | Board delete | Needs a fresh `JOBHUNT_TRIAGE_GUARD` with `ok: true`. |
 | Personal data and consent | Passport, nationality, age, DOB, gender, marital, ID fields denied; consent boxes stay unticked unless you allow them. |
 | Stop | A sweep session cannot end until every role has an event and the report was rendered. |

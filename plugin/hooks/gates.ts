@@ -2,11 +2,12 @@
 // Fails closed for submits (no tracker = no submit) and open for everything unrelated to job hunting.
 
 import { lintProse } from '../servers/tracker/src/lint.ts';
+import { normalizeTarget, sameTarget, targetMatchesRole } from '../servers/tracker/src/target.ts';
 import { errorText } from '../servers/tracker/src/util.ts';
 import { isBoardUrl, runningBoardPort } from './lib/board.ts';
 import * as C from './lib/classify.ts';
+import { isFormOpener, OPENER } from './lib/opener.ts';
 import { activeApprovals, loadSession, saveSession } from './lib/session.ts';
-import { normalizeTarget, sameTarget, targetMatchesRole } from './lib/target.ts';
 import { autoApplyCheck, gateCheck } from './lib/tracker-client.ts';
 import { currentPage, readTranscript, tabIdOf, toolSteps } from './lib/transcript.ts';
 import type { GuardResult, HookOutput, HookPayload, ResultStep, SessionState, ToolInput, ToolStep, UseStep } from './lib/types.ts';
@@ -117,7 +118,7 @@ async function browserGate(payload: HookPayload, session: SessionState, short: s
 
   if (action === 'js') {
     const intent = C.jsIntent(input.text || input.code || input.script || input.function || input.expression);
-    if (intent === 'submit') return submitGate(payload, session, 'a scripted submit/apply click', page);
+    if (intent === 'submit') return submitGate(payload, session, steps, 'a scripted submit/apply click', page);
     if (intent === 'delete') return deleteGate(payload, session, steps, host, 'a scripted delete');
     if (intent === 'personal') {
       deny(payload, session, 'Scripted write into a personal-data or consent field. These are for the user to fill. Surface the field to the user.');
@@ -155,7 +156,13 @@ async function browserGate(payload: HookPayload, session: SessionState, short: s
     deny(payload, session, `"${accName}" ticks a consent. Leave it unticked (privacy-preserving), or ask the user to type /job-tracker:allow-consent <role_id>.`);
     return;
   }
-  if (C.SUBMIT.test(accName) && !/^apply (?:filters?|changes)$/i.test(accName)) return submitGate(payload, session, `"${accName}"`, page);
+  if (C.SUBMIT.test(accName) && !/^apply (?:filters?|changes)$/i.test(accName)) {
+    // A button that only opens the form (BambooHR's "Apply for This Job", Lever's "Apply for this job") is navigation:
+    // gating it would spend the one-use approval before anything was filled in.
+    if (isFormOpener(accName, input, steps)) return;
+    const hint = OPENER.test(accName) ? ' (if it only opens the application form, read the whole page with read_page first: a page with no form fields and nothing filled in since it loaded is not a submit)' : '';
+    return submitGate(payload, session, steps, `"${accName}"${hint}`, page);
+  }
   if (C.DELETE.test(accName)) return deleteGate(payload, session, steps, host, `"${accName}"`);
 }
 
@@ -164,8 +171,8 @@ function consentAllowed(session: SessionState, page: { url: string; tab_id?: str
   return activeApprovals(session.consents).some((approval) => sameTarget(approval.target_url, page.url) && (approval.target_tab === undefined || approval.target_tab === page.tab_id));
 }
 
-async function submitGate(payload: HookPayload, session: SessionState, what: string, page: { url: string; tab_id?: string } | null): Promise<void> {
-  const automatic = page ? await autoApplyCheck(page.url) : null;
+async function submitGate(payload: HookPayload, session: SessionState, steps: ToolStep[], what: string, page: { url: string; tab_id?: string } | null): Promise<void> {
+  const automatic = page ? await autoApplyCheck(page, steps) : null;
   if (automatic?.ok) return;
   const approvals = activeApprovals(session.approvals);
   if (!approvals.length) {
@@ -181,7 +188,7 @@ async function submitGate(payload: HookPayload, session: SessionState, what: str
     deny(payload, session, `Submit blocked: ${what} is on a different page or tab from the approved application. Return to the form and ask the user to approve this role again.`);
     return;
   }
-  const gate = await gateCheck(approval.role_id);
+  const gate = await gateCheck(approval.role_id, steps);
   if (!gate.ok) {
     deny(payload, session, `Submit blocked for role ${approval.role_id}: ${(gate.problems || []).join(' ')}`);
     return;
@@ -292,11 +299,18 @@ export async function prompt(payload: HookPayload): Promise<void> {
     }
   }
   const role_id = command && (command.name === 'approve' || command.name === 'allow-consent') ? roleArgument(command.args) : null;
+  const steps = role_id !== null ? toolSteps(readTranscript(payload.transcript_path)) : [];
   if (command?.name === 'approve' && role_id !== null) {
-    const gate = await gateCheck(role_id);
-    const page = currentPage(toolSteps(readTranscript(payload.transcript_path)));
+    const gate = await gateCheck(role_id, steps);
+    const page = currentPage(steps);
     const target_url = page ? normalizeTarget(page.url) : null;
-    if (!gate.url) {
+    // With no database and no submit_check answer yet, the approval is kept for this page and the role is checked at
+    // the click: the submit gate then needs a passing submit_check for this role whose URL matches the page.
+    if (gate.unchecked && target_url) {
+      session.approvals = [...activeApprovals(session.approvals).filter((approval) => approval.role_id !== role_id), { role_id, at: now, target_url, ...(page?.tab_id ? { target_tab: page.tab_id } : {}) }];
+      changed = true;
+      notes.push(`[job-hunt] The user approved one submit for role ${role_id} on the current application page, but the role is not checked yet: ${gate.problems.join(' ')} The submit hook blocks the click until a passing submit_check for role ${role_id} on this page is among the last few tool calls. The approval lasts up to 2 hours and is consumed by the submit attempt.`);
+    } else if (!gate.url) {
       notes.push(`[job-hunt] Approval for role ${role_id} was not recorded: ${(gate.problems || []).join(' ') || 'the role has no application URL.'}`);
     } else if (!target_url) {
       notes.push(`[job-hunt] Approval for role ${role_id} was not recorded: the current browser page could not be identified. Re-read the application form and ask the user to approve again.`);
@@ -311,8 +325,8 @@ export async function prompt(payload: HookPayload): Promise<void> {
     }
   }
   if (command?.name === 'allow-consent' && role_id !== null) {
-    const gate = await gateCheck(role_id);
-    const page = currentPage(toolSteps(readTranscript(payload.transcript_path)));
+    const gate = await gateCheck(role_id, steps);
+    const page = currentPage(steps);
     const target_url = page ? normalizeTarget(page.url) : null;
     if (!gate.url) {
       notes.push(`[job-hunt] Consent permission for role ${role_id} was not recorded: ${(gate.problems || []).join(' ') || 'the role has no application URL.'}`);

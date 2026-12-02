@@ -608,6 +608,28 @@
     }
   },
   {
+    "name": "submit_check",
+    "description": "gate_check for a role plus a check that page_url is its application page, and auto_apply: whether the saved preference and the role allow submitting this page without the user's approval (auto_apply_problems says why not). Call it with the filled form open, just before asking the user to /job-tracker:approve and again just before the submit click. When the hooks cannot open the tracker database (a cloud session), they accept only a passing answer from this tool in the last few tool calls.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "role_id": {
+          "type": "integer",
+          "description": "Role id"
+        },
+        "page_url": {
+          "type": "string",
+          "description": "URL of the application page open in the browser now"
+        }
+      },
+      "required": [
+        "role_id",
+        "page_url"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "add_artifact",
     "description": "Save a cover note, PDF, Gmail draft id, form answers, confirmation or note. Prose is linted. gmail_draft stays unverified until verify_artifact.",
     "inputSchema": {
