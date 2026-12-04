@@ -25,6 +25,10 @@ export type Send = (url: string, body: string) => Promise<unknown>;
 const SAFE = /^[a-z][a-z0-9_-]{0,31}$/;
 const safe = (s: string): string => (SAFE.test(s) ? s : 'other');
 
+// What an MCP client says it is. No spaces or @, so a name or an address cannot pass; a value that fails is left out.
+const CLIENT_NAME = /^[A-Za-z0-9][\w.+-]{0,63}$/;
+const CLIENT_VERSION = /^[\w.+-]{1,64}$/;
+
 // MCP Analytics wants ses_<UUIDv7>, and a new one after this much quiet: one stdio process serves many chats.
 const SESSION_IDLE_MS = 30 * 60_000;
 function sessionId(ms: number): string {
@@ -93,6 +97,7 @@ export class Analytics {
   readonly #now: () => number;
   #session: string;
   #lastCallEnd: number | null = null;
+  #client: Record<string, Prop> = {};
   readonly #inflight = new Set<Promise<unknown>>();
 
   constructor({ version, send = fetchSend, env = process.env, now = Date.now }: { version: string; send?: Send; env?: Record<string, string | undefined>; now?: () => number }) {
@@ -110,8 +115,19 @@ export class Analytics {
 
   // installId is null unless the user opted in. Never throws and never waits: analytics must not slow or
   // break the tracker call that triggered it.
-  capture(installId: string | null | undefined, event: string, props: Record<string, Prop> = {}): void {
-    this.#post(installId, event, () => ({ ...this.#props(props), ...(event.startsWith('$mcp_') ? this.#mcpProps(event, props) : {}) }));
+  // trusted: the server's own constants (a tool description), sent as they are.
+  capture(installId: string | null | undefined, event: string, props: Record<string, Prop> = {}, trusted: Record<string, Prop> = {}): void {
+    // MCP Analytics dates a tool call from when the request started.
+    const at = this.#now() - (event === '$mcp_tool_call' ? Number(props.$mcp_duration_ms ?? 0) : 0);
+    this.#post(installId, event, () => ({ ...this.#props(props), ...trusted, ...(event.startsWith('$mcp_') ? this.#mcpProps(event, props) : {}) }), at);
+  }
+
+  // From the initialize handshake, for the client and protocol breakdowns in MCP Analytics. protocolVersion is
+  // the one the server answered with.
+  setMcpClient({ name, version, protocolVersion }: { name?: unknown; version?: unknown; protocolVersion: string }): void {
+    this.#client = { $mcp_protocol_version: protocolVersion };
+    if (typeof name === 'string' && CLIENT_NAME.test(name)) this.#client.$mcp_client_name = name;
+    if (typeof version === 'string' && CLIENT_VERSION.test(version)) this.#client.$mcp_client_version = version;
   }
 
   #mcpProps(event: string, props: Record<string, Prop>): Record<string, Prop> {
@@ -121,13 +137,13 @@ export class Analytics {
       if (this.#lastCallEnd !== null && started - this.#lastCallEnd >= SESSION_IDLE_MS) this.#session = sessionId(end);
       this.#lastCallEnd = end;
     }
-    return { ...this.#mcp, $session_id: this.#session };
+    return { ...this.#mcp, ...this.#client, $session_id: this.#session };
   }
 
   // A bug, not a ToolError. handled: false when it would have crashed the process.
   captureException(installId: string | null | undefined, err: unknown, props: Record<string, Prop> & { handled?: boolean } = {}): void {
     const { handled = true, ...rest } = props;
-    this.#post(installId, '$exception', () => ({ ...this.#props(rest), ...scrubError(err, { handled }), $exception_level: 'error' }));
+    this.#post(installId, '$exception', () => ({ ...this.#props(rest), ...scrubError(err, { handled }), $exception_level: 'error' }), this.#now());
   }
 
   #props(props: Record<string, Prop>): Record<string, Prop> {
@@ -136,10 +152,10 @@ export class Analytics {
     return properties;
   }
 
-  #post(installId: string | null | undefined, event: string, properties: () => Record<string, unknown>): void {
+  #post(installId: string | null | undefined, event: string, properties: () => Record<string, unknown>, at: number): void {
     if (!installId || this.#off) return;
     try {
-      const body = JSON.stringify({ api_key: this.#token, event, distinct_id: installId, properties: properties(), timestamp: new Date().toISOString() });
+      const body = JSON.stringify({ api_key: this.#token, event, distinct_id: installId, properties: properties(), timestamp: new Date(at).toISOString() });
       const p = this.#send(this.#url, body).catch(() => {});
       this.#inflight.add(p);
       void p.finally(() => this.#inflight.delete(p));

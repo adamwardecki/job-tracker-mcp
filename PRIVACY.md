@@ -14,11 +14,12 @@ tool. The default is no. Your answer is stored in the tracker database. If you s
 events to PostHog (US cloud) when the tracker records an action: which action it was (for example a setup step
 saved, a run started, a role moved from scored to queued, a draft saved), statuses, kinds and counts, and the
 plugin, Node.js and operating system versions. It also sends events when your AI app connects to the tracker
-or lists its tools, and for each tool call: the tool's name, how long it took, and whether it failed (invalid
-input, a refused action or a bug), with a random session ID that changes when the tracker restarts or after 30
-idle minutes. These never include what was passed to the tool or what it returned. Events carry a random
-install ID, not your name or account. They never contain company names, job titles, URLs, your CV, messages,
-your settings, or anything you type into a form.
+or lists its tools, with the app's name and version as it reports them (for example claude-code 2.1.0), and
+for each tool call: the tool's name and description, how long it took, and whether it failed (invalid input, a
+refused action or a bug), with a random session ID that changes when the tracker restarts or after 30 idle
+minutes. These never include what was passed to the tool or what it returned. Events carry a random install
+ID, not your name or account. They never contain company names, job titles, URLs, your CV, messages, your
+settings, or anything you type into a form.
 
 If you say yes, the plugin also sends a crash report when the tracker hits a bug: the error type, the place
 in the plugin's code where it happened, and the error message with personal details removed (email
