@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective 14 November 2026. This policy is also available at
+Effective 4 December 2026. This policy is also available at
 [jobtrackermcp.com/privacy.html](https://jobtrackermcp.com/privacy.html).
 
 This policy covers the Job Tracker plugin and this website. Job Tracker is open-source software maintained
@@ -11,11 +11,14 @@ only if you allow it.
 
 At the start of setup the plugin asks whether you allow anonymized usage data collection for improving the
 tool. The default is no. Your answer is stored in the tracker database. If you say yes, the plugin sends
-events to PostHog (US cloud) when the tracker records an action: which action it was (for example a setup
-step saved, a run started, a role moved from scored to queued, a draft saved), statuses, kinds and counts,
-and the plugin, Node.js and operating system versions. Events carry a random install ID, not your name or
-account. They never contain company names, job titles, URLs, your CV, messages, your settings, or anything
-you type into a form.
+events to PostHog (US cloud) when the tracker records an action: which action it was (for example a setup step
+saved, a run started, a role moved from scored to queued, a draft saved), statuses, kinds and counts, and the
+plugin, Node.js and operating system versions. It also sends events when your AI app connects to the tracker
+or lists its tools, and for each tool call: the tool's name, how long it took, and whether it failed (invalid
+input, a refused action or a bug), with a random session ID that changes when the tracker restarts or after 30
+idle minutes. These never include what was passed to the tool or what it returned. Events carry a random
+install ID, not your name or account. They never contain company names, job titles, URLs, your CV, messages,
+your settings, or anything you type into a form.
 
 If you say yes, the plugin also sends a crash report when the tracker hits a bug: the error type, the place
 in the plugin's code where it happened, and the error message with personal details removed (email

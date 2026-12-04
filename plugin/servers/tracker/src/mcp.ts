@@ -48,6 +48,7 @@ export function makeHandler(tracker: Tracker, { log = () => {} }: { log?: (msg: 
     try {
       switch (method) {
         case 'initialize': {
+          tracker.track('$mcp_initialize');
           const requested = params?.protocolVersion;
           return reply({
             protocolVersion: requested && SUPPORTED.includes(requested) ? requested : SUPPORTED[0],
@@ -62,23 +63,31 @@ export function makeHandler(tracker: Tracker, { log = () => {} }: { log?: (msg: 
         case 'ping':
           return reply({});
         case 'tools/list':
+          tracker.track('$mcp_tools_list', { $mcp_listed_tool_names: TOOLS.map((t) => t.name) });
           return reply({ tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
         case 'tools/call': {
           const tool = typeof params?.name === 'string' ? TOOL_MAP.get(params.name) : undefined;
           if (!tool) return fail(-32602, `Unknown tool: ${params?.name}`);
           const args = params?.arguments || {};
+          const started = performance.now();
+          // For MCP Analytics: only the name of a tool we have, the time taken and a failure category. Tracked
+          // after the call, so the opt-in read is the one the call left behind.
+          const done = (result: unknown, failure?: 'validation' | 'tool_error' | 'internal') => {
+            tracker.track('$mcp_tool_call', { $mcp_tool_name: tool.name, $mcp_resource_name: tool.name, $mcp_duration_ms: Math.round(performance.now() - started), $mcp_is_error: !!failure, ...(failure && { $mcp_error_type: failure }) });
+            return reply(toolResult(result, !!failure));
+          };
           const errors = checkArgs(tool, args);
-          if (errors.length) return reply(toolResult({ error: `Invalid arguments: ${errors.join('; ')}` }, true));
+          if (errors.length) return done({ error: `Invalid arguments: ${errors.join('; ')}` }, 'validation');
           try {
             // checkArgs has matched args against this tool's inputSchema, which is what the handler's type says.
             const result = await tool.handler(tracker, args as never);
-            return reply(toolResult(result, false));
+            return done(result);
           } catch (err) {
             if (!(err instanceof ToolError)) {
               log(`tool ${tool.name} failed: ${errorText(err)}`);
               tracker.reportCrash(err, { where: 'tool', tool: tool.name });
             }
-            return reply(toolResult({ error: errorMessage(err) }, true));
+            return done({ error: errorMessage(err) }, err instanceof ToolError ? 'tool_error' : 'internal');
           }
         }
         default:
