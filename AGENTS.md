@@ -126,9 +126,19 @@ The hooks enforce the promises in [README: What it won't do](README.md#what-it-w
   it is not a noreply address, stop and ask. Do not pass `--author`, `-c user.email` or `GIT_AUTHOR_EMAIL`
   to change it. For the maintainer the address is `1017097+adamwardecki@users.noreply.github.com`.
 - `npm test` and `npm run lint` pass before every commit.
+- **Every change under `plugin/` bumps the version, in the same PR** (a patch bump unless the user says
+  otherwise). Why: installed copies update only when the version changes, so without a bump the change may
+  never reach users (#83 merged without one).
 - Bumping the version: `package.json`, `plugin/package.json`, `plugin/plugin.yaml` and
   `plugin/.claude-plugin/plugin.json` change together (a test checks), and `SERVER_INFO.version` in `mcp.ts`
   and `plugin/servers/tracker/package.json` follow.
+
+## Claude Code
+
+- The plugin root is `plugin/`. Never put a `CLAUDE.md` there: it fails `claude plugin validate --strict`.
+- This repo is itself a plugin. Edits here do not change the installed `job-tracker` plugin you may have
+  loaded in this session; do not call its `mcp__plugin_job-tracker_tracker__*` tools to test changes. Use
+  `npm test` or `npm run tracker -- --db <scratch path>` instead.
 
 ## Boundaries
 
