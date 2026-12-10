@@ -529,11 +529,11 @@ export class Tracker {
   }
 
   // Reads the opt-in at every event: the board runs in another process, and a revoke must stop it too.
-  track(event: string, props: Record<string, Prop> = {}): void {
+  track(event: string, props: Record<string, Prop> = {}, trusted: Record<string, Prop> = {}): void {
     if (!this.analytics) return;
     try {
       const consent = this.usageAnalytics();
-      this.analytics.capture(consent?.allowed ? consent.install_id : null, event, props);
+      this.analytics.capture(consent?.allowed ? consent.install_id : null, event, props, trusted);
     } catch {
       // Analytics never breaks a tracker call.
     }

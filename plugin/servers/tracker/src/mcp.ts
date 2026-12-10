@@ -11,7 +11,7 @@ export interface RpcRequest {
   jsonrpc?: string;
   id?: RpcId;
   method?: string;
-  params?: { protocolVersion?: string; name?: string; arguments?: unknown };
+  params?: { protocolVersion?: string; clientInfo?: unknown; name?: string; arguments?: unknown };
 }
 
 export interface RpcResponse {
@@ -25,7 +25,7 @@ export interface RpcResponse {
 export type RpcReply = RpcResponse | RpcReply[];
 export type RpcHandler = (msg: unknown) => Promise<RpcReply | null>;
 
-export const SERVER_INFO = { name: 'job-hunt-tracker', version: '0.6.1' };
+export const SERVER_INFO = { name: 'job-hunt-tracker', version: '0.6.2' };
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 const INSTRUCTIONS = `Job-hunt tracker: the single source of truth for companies, roles, events, rules and config.
@@ -48,10 +48,13 @@ export function makeHandler(tracker: Tracker, { log = () => {} }: { log?: (msg: 
     try {
       switch (method) {
         case 'initialize': {
-          tracker.track('$mcp_initialize');
           const requested = params?.protocolVersion;
+          // SUPPORTED is a non-empty constant.
+          const protocolVersion = requested && SUPPORTED.includes(requested) ? requested : SUPPORTED[0]!;
+          tracker.analytics?.setMcpClient({ ...(isRecord(params?.clientInfo) ? params.clientInfo : {}), protocolVersion });
+          tracker.track('$mcp_initialize');
           return reply({
-            protocolVersion: requested && SUPPORTED.includes(requested) ? requested : SUPPORTED[0],
+            protocolVersion,
             capabilities: { tools: { listChanged: false } },
             serverInfo: SERVER_INFO,
             instructions: INSTRUCTIONS,
@@ -73,7 +76,7 @@ export function makeHandler(tracker: Tracker, { log = () => {} }: { log?: (msg: 
           // For MCP Analytics: only the name of a tool we have, the time taken and a failure category. Tracked
           // after the call, so the opt-in read is the one the call left behind.
           const done = (result: unknown, failure?: 'validation' | 'tool_error' | 'internal') => {
-            tracker.track('$mcp_tool_call', { $mcp_tool_name: tool.name, $mcp_resource_name: tool.name, $mcp_duration_ms: Math.round(performance.now() - started), $mcp_is_error: !!failure, ...(failure && { $mcp_error_type: failure }) });
+            tracker.track('$mcp_tool_call', { $mcp_tool_name: tool.name, $mcp_resource_name: tool.name, $mcp_duration_ms: Math.round(performance.now() - started), $mcp_is_error: !!failure, ...(failure && { $mcp_error_type: failure }) }, { $mcp_tool_description: tool.description.slice(0, 2048) });
             return reply(toolResult(result, !!failure));
           };
           const errors = checkArgs(tool, args);

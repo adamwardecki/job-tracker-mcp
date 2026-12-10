@@ -38,6 +38,8 @@ rl.on('line', (line) => {
   pending.add(p);
   p.finally(() => pending.delete(p));
 });
+// MCP clients close stdin to stop a stdio server and send SIGTERM only if it lingers; both flush.
+process.on('SIGTERM', () => void analytics.flush().finally(() => process.exit(0)));
 rl.on('close', async () => {
   await Promise.allSettled([...pending]);
   await analytics.flush();
